@@ -1,0 +1,100 @@
+Deploy Customer Support Ticket Classifier on Modal
+
+Run every command from the project root (the folder containing pyproject.toml).
+The container image is built from pyproject.toml and uv.lock.
+
+
+Step 01: Create a Modal account
+Go to modal.com, create an account, and add a payment method in workspace settings.
+(This app does not require a GPU; it calls Gemini over HTTPS.)
+
+
+Step 02: Install dependencies and log in
+```
+uv sync
+uv run modal setup
+uv run modal --version
+```
+
+
+Step 03: Verify local and cloud execution with smoke.py
+```
+uv run modal run smoke.py
+```
+
+
+Step 04: Create the Modal Secret ("app-keys")
+Copy .env.example to .env and fill in your values. Only GEMINI_API_KEY is required.
+    GEMINI_API_KEY
+    LANGFUSE_PUBLIC_KEY
+    LANGFUSE_SECRET_KEY
+    LANGFUSE_BASE_URL
+    REDIS_URL
+
+Upload .env as a Modal Secret named app-keys:
+```
+uv run modal secret create app-keys --from-dotenv .env
+```
+To update keys later, edit .env and run with --force, then redeploy:
+```
+uv run modal secret create app-keys --from-dotenv .env --force
+```
+Note: REDIS_URL must be publicly reachable (e.g., Redis Cloud / Upstash with RedisJSON). Without it, the app still runs cleanly with caching disabled.
+
+Verify your secret:
+```
+uv run modal secret list
+```
+
+
+Step 05: Test the pipeline in the cloud before deploying
+```
+uv run modal run src/ticket_classifier/modal_app.py
+uv run modal run src/ticket_classifier/modal_app.py --ticket-text "How do I reset my password?"
+```
+
+
+Step 06: Deploy FastAPI and Gradio UI
+```
+uv run modal deploy src/ticket_classifier/modal_app.py
+```
+Modal prints two URLs:
+- `api` (protected by Modal Proxy Auth Token)
+- `ui`  (public Gradio web app)
+
+Whenever dependencies change, run `uv lock` before redeploying.
+
+
+Step 07: Call the deployed FastAPI endpoints
+Create a Proxy Auth Token in Modal workspace settings (token ID `wk-...`, secret `ws-...`).
+
+PowerShell:
+```
+$url = "https://<workspace>--ticket-classifier-api.modal.run"
+$headers = @{ "Modal-Key" = "wk-..."; "Modal-Secret" = "ws-..." }
+
+Invoke-RestMethod "$url/health" -Headers $headers
+
+$body = @{
+    ticket_id   = "TCK-2001"
+    channel     = "email"
+    ticket_text = "I was charged twice for my subscription. Please fix this immediately."
+} | ConvertTo-Json
+
+Invoke-RestMethod "$url/ticket" -Method Post -Headers $headers -ContentType "application/json" -Body $body
+```
+
+curl:
+```
+curl -H "Modal-Key: wk-..." -H "Modal-Secret: ws-..."   "https://<workspace>--ticket-classifier-api.modal.run/health"
+
+curl -X POST "https://<workspace>--ticket-classifier-api.modal.run/ticket"   -H "Modal-Key: wk-..." -H "Modal-Secret: ws-..."   -H "Content-Type: application/json"   -d '{"ticket_id":"TCK-2001","channel":"email","ticket_text":"I was charged twice for my subscription. Please fix this immediately."}'
+```
+
+
+Step 08: Monitor and stop
+```
+uv run modal app list
+uv run modal app logs ticket-classifier
+uv run modal app stop ticket-classifier
+```
